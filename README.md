@@ -29,12 +29,12 @@ Sub-1 KB min+gzip. Zero dependencies.
 
 ```mermaid
 flowchart LR
-    A[Simulation / Physics<br/><sub>fixed Hz</sub>]:::sim --> B[lite-history-buffer<br/><sub>record snapshots</sub>]:::core
-    N[Network snapshots<br/><sub>jittery</sub>]:::net --> B
-    I[Input events<br/><sub>variable Hz</sub>]:::input --> B
-    B --> C[sample at any time t]:::out
-    C --> D[lite-ease / lite-cubic-bezier<br/><sub>shape the curve</sub>]:::sibling
-    C --> E[Renderer<br/><sub>variable Hz</sub>]:::render
+    A["Simulation / Physics<br/><sub>fixed Hz</sub>"]:::sim --> B["lite-history-buffer<br/><sub>record snapshots</sub>"]:::core
+    N["Network snapshots<br/><sub>jittery</sub>"]:::net --> B
+    I["Input events<br/><sub>variable Hz</sub>"]:::input --> B
+    B --> C["sample at any time t"]:::out
+    C --> D["lite-ease / lite-cubic-bezier<br/><sub>shape the curve</sub>"]:::sibling
+    C --> E["Renderer<br/><sub>variable Hz</sub>"]:::rndr
     D --> E
 
     classDef sim fill:#dcfce7,stroke:#16a34a,color:#14532d
@@ -43,7 +43,7 @@ flowchart LR
     classDef core fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
     classDef out fill:#f0fdf4,stroke:#16a34a,color:#14532d
     classDef sibling fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
-    classDef render fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+    classDef rndr fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
 Every library in the chain is independent. `lite-history-buffer` produces plain numbers — no framework lock-in.
