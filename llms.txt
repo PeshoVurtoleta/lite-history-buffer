@@ -1,0 +1,170 @@
+# @zakkster/lite-history-buffer
+
+Zero-GC, typed-array history ring buffer for time-travel interpolation. Single class, two methods.
+
+## Purpose
+
+Keep the last N timestamped snapshots of a value (or vector) packed into a single `Float32Array`. Sample any past moment with linear interpolation between the two snapshots that bracket it. **Zero heap allocations on the hot path.**
+
+Designed for: render-tick / simulation-tick decoupling, snapshot interpolation for netcode, rollback/replay, and high-frequency input history.
+
+## Public surface
+
+```ts
+import { HistoryBuffer } from '@zakkster/lite-history-buffer';
+
+class HistoryBuffer {
+    readonly capacity:  number;       // max snapshots retained
+    readonly stride:    number;       // values per snapshot (0..4 supported by record())
+    readonly frameSize: number;       // stride + 1 (time slot + values)
+    readonly buffer:    Float32Array; // raw packed storage, length = capacity * frameSize
+
+    constructor(config: { capacity: number, stride: number });
+
+    // Zero-allocation. Up to 4 discrete value args.
+    record(time: number, v0?: number, v1?: number, v2?: number, v3?: number): void;
+
+    // Zero-allocation. Writes interpolated values into out[0..stride-1].
+    sample(targetTime: number, out: Float32Array | number[]): void;
+}
+
+interface HistoryBufferConfig {
+    capacity: number;  // > 0
+    stride:   number;  // >= 0
+}
+```
+
+That is the entire API. Nothing else is part of the public contract.
+
+## Storage layout
+
+A buffer with `capacity = C` and `stride = S` allocates one `Float32Array` of length `C * (S + 1)`. Each frame is laid out contiguously:
+
+```
+frame[i] = [ time_i, v0_i, v1_i, ..., v_(S-1)_i ]
+```
+
+Internal cursors (not in `.d.ts`, accessible at runtime):
+
+- `head` — index of the slot the next `record()` will write to.
+- `count` — number of populated frames; saturates at `capacity`.
+- `lastTime` — highest time ever passed to `record()`; used to clamp out-of-order writes.
+
+## Algorithm
+
+### `record(time, v0, v1, v2, v3)`
+
+1. `time = max(time, lastTime)` — enforce monotonic timestamps.
+2. Compute `offset = head * frameSize`.
+3. Write `time` at `offset`, then up to 4 values at `offset + 1..4` (only those within `stride` are written).
+4. Advance `head = (head + 1) % capacity`.
+5. Increment `count` until it saturates at `capacity`.
+
+### `sample(targetTime, out)`
+
+1. If `count === 0`, return without touching `out`.
+2. Read newest frame at `(head - 1 + capacity) % capacity`.
+3. If `targetTime >= newestTime`, copy newest values into `out` and return (future-clamp).
+4. Walk backwards from newest, examining each previous frame. At each step:
+   - If `prevTime <= targetTime`, the bracket is found. Compute `t = (targetTime - prevTime) / (newestTime - prevTime)` and write `out[s] = prev[s] + t * (newest[s] - prev[s])` per stride slot. Done.
+   - Otherwise, treat `prev` as the new "newest" (rolling cursor) and continue walking.
+5. If the walk exhausts without finding a bracket, copy the oldest examined frame into `out` (past-clamp).
+
+The walk is O(1) for the typical "render is just behind simulation" case and O(N) worst case for past-clamp queries deep in the buffer.
+
+## Common patterns
+
+### Render-tick decoupling
+
+```js
+const positions = new HistoryBuffer({ capacity: 30, stride: 2 });
+const out = new Float32Array(2);
+
+// In simulation tick (fixed Hz)
+positions.record(now, entity.x, entity.y);
+
+// In render tick (variable Hz)
+positions.sample(now - 16, out);
+drawAt(out[0], out[1]);
+```
+
+### Netcode snapshot interpolation
+
+```js
+const remote = new HistoryBuffer({ capacity: 16, stride: 3 });
+const out = new Float32Array(3);
+
+socket.on('state', ({ t, x, y, rot }) => remote.record(t, x, y, rot));
+
+// Render 100 ms behind the latest snapshot to absorb jitter
+remote.sample(localNow - 100, out);
+```
+
+### Rollback / replay
+
+```js
+const state = new HistoryBuffer({ capacity: 8, stride: 4 });
+const snap  = new Float32Array(4);
+
+state.record(frame, hp, mp, x, y);
+state.sample(targetFrame, snap);
+[hp, mp, x, y] = snap;
+```
+
+## Pitfalls
+
+- **`record()` accepts at most 4 values.** A buffer with `stride = 5` will silently leave the 5th slot at `0`. For higher strides, write to `buffer` directly using the `head` cursor.
+- **Mutating `buffer` desyncs the cursors.** It is exposed for read access (compute kernels, ECS readers); writes should go through `record()`.
+- **Out-of-order timestamps are silently clamped up**, not rejected. If you need to detect them, check `time < hb.lastTime` before calling `record()`.
+- **Time is stored as `Float32`.** For absolute `performance.now()` running for many hours, sub-millisecond precision degrades. Use relative time when possible.
+- **`out` length is not validated.** `Float32Array` silently drops trailing writes; plain arrays are grown. Allocate `out` once at the right length and reuse.
+- **`sample()` on an empty buffer is a no-op** — it does not zero `out`. Initialize `out` if you depend on a defined post-state.
+- **`time === NaN` propagates** through `lastTime` and corrupts subsequent records. Validate at the boundary.
+- **Linear interpolation only.** For higher-order smoothing (cubic, Hermite, Catmull-Rom), read two adjacent frames from `buffer` directly and compute the interpolation yourself.
+
+## Performance
+
+| Operation | Cost |
+|---|---|
+| `record()` | constant: 1 modulo, 1 max, 1 + stride writes |
+| `sample()` near newest | constant: 1 comparison, lerp per stride slot |
+| `sample()` worst case | O(count) linear walk |
+| Memory | `capacity × (stride + 1) × 4` bytes, allocated once |
+| Hot-path allocations | **0** |
+| Total allocations | **1** (the `Float32Array`, at construction) |
+
+## Validation rules
+
+| Input | Result |
+|---|---|
+| `capacity <= 0` | constructor throws |
+| `stride < 0` | constructor throws |
+| `time < lastTime` | clamped up to `lastTime` |
+| `time === NaN` | propagates; subsequent state degrades |
+| `stride > 4` with `record()` | only first 4 values written |
+| `out` shorter than `stride` (`Float32Array`) | trailing writes dropped |
+| `sample()` on empty buffer | no-op |
+
+## Files
+
+- `HistoryBuffer.js` — the implementation. ESM, no dependencies.
+- `HistoryBuffer.d.ts` — full TypeScript declarations.
+- `HistoryBuffer.test.js` — Vitest test suite.
+- `package.json` — ESM, `sideEffects: false`, no runtime deps.
+
+## When to choose this library
+
+✅ You need a fixed-capacity history of timestamped values for interpolation in a 60+ fps loop.
+✅ You can't afford GC pauses (real-time games, audio, animation, netcode).
+✅ Your stride fits in 4 floats (or you're comfortable writing to `buffer` directly).
+
+❌ You need a general-purpose timeseries database with arbitrary queries.
+❌ You need cubic/spline interpolation as a primitive (do it yourself by reading from `buffer`).
+❌ You need to delete arbitrary historical entries (this is append-only, ring-overwrite).
+
+## Pairs with
+
+- `@zakkster/lite-ecs` — store per-component history.
+- `@zakkster/lite-cubic-bezier` — shape sampled values along a curve.
+- `@zakkster/lite-ease` — Penner easings for sample blending.
+- `@zakkster/lite-pointer-tracker` — feed pointer events directly into a `HistoryBuffer`.
