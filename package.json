@@ -1,18 +1,19 @@
 {
   "name": "@zakkster/lite-history-buffer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-GC, typed-array history ring buffer for time-travel interpolation.",
   "type": "module",
   "author": "Zahary Shinikchiev <shinikchiev@yahoo.com>",
   "sideEffects": false,
-  "main": "HistoryBuffer.js",
-  "module": "HistoryBuffer.js",
-  "types": "HistoryBuffer.d.ts",
+  "main": "./HistoryBuffer.js",
+  "module": "./HistoryBuffer.js",
+  "types": "./HistoryBuffer.d.ts",
   "exports": {
     ".": {
-      "types": "HistoryBuffer.d.ts",
-      "import": "HistoryBuffer.js",
-      "default": "HistoryBuffer.js"
+      "node": "./HistoryBuffer.js",
+      "types": "./HistoryBuffer.d.ts",
+      "import": "./HistoryBuffer.js",
+      "default": "./HistoryBuffer.js"
     }
   },
   "files": [
@@ -52,6 +53,10 @@
   "bugs": {
     "url": "https://github.com/PeshoVurtoleta/lite-history-buffer/issues",
     "email": "shinikchiev@yahoo.com"
+  },
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/PeshoVurtoleta"
   },
   "engines": {
     "node": ">=18"
